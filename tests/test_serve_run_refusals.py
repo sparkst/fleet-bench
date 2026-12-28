@@ -20,13 +20,38 @@ def rig(tmp_path):
     rig.cleanup()
 
 
-def assert_refused(rig, config, code, *words):
-    rc, _, err = rig.run(config, rig.command())
+def spawn_spy(log):
+    """Code that records every process launch, before it happens.
+
+    A pid file is not proof: a server that is started and killed at once never
+    gets far enough to write it.
+    """
+    return (
+        "sys.addaudithook(lambda event, args: event == 'subprocess.Popen' and "
+        f"open({str(log)!r}, 'a').write(repr(args[1]) + chr(10)))"
+    )
+
+
+def run_spied(rig, config, command):
+    log = rig.tmp / "spawned.log"
+    rc, _, err = rig.run(config, command, prelude=spawn_spy(log))
+    return rc, err, log.read_text() if log.exists() else ""
+
+
+def assert_refused(rig, config, code, *words, command=None):
+    rc, err, spawned = run_spied(rig, config, rig.command() if command is None else command)
     assert rc == code, err
     for word in words:
         assert word in err
-    assert not rig.server_pids_file.exists()  # the server command never started
-    assert not rig.command_pids_file.exists()
+    assert "fake_model_server" not in spawned  # the server command never started
+    assert "fake_command" not in spawned
+
+
+def test_spy_records_a_server_that_does_start(rig):
+    rc, err, spawned = run_spied(rig, rig.config(), rig.command())
+    assert rc == 0, err
+    assert "fake_model_server" in spawned
+    assert "fake_command" in spawned
 
 
 def listener(family, address):
@@ -85,10 +110,10 @@ def test_config_key_naming_another_bind_address(rig, key):
 
 
 def test_server_that_listens_on_all_addresses_is_stopped(rig):
-    rc, _, err = rig.run(rig.config("--listen-all"), rig.command())
+    rc, err, spawned = run_spied(rig, rig.config("--listen-all"), rig.command())
     assert rc == 64, err
     assert "bind address" in err
-    assert not rig.command_pids_file.exists()
+    assert "fake_command" not in spawned  # the wrapped command never ran
     rig.assert_gone(2)
     assert not port_open(rig.port)
 
@@ -109,9 +134,7 @@ def test_missing_config_file(rig):
 
 @pytest.mark.parametrize("command", [[], ["no-such-command-here"]])
 def test_bad_command_is_refused_before_loading(rig, command):
-    rc, _, err = rig.run(rig.config(), command)
-    assert rc == 64, err
-    assert not rig.server_pids_file.exists()
+    assert_refused(rig, rig.config(), 64, command=command)
 
 
 def test_missing_config_flag_is_64():
