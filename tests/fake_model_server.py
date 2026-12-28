@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import socketserver
 import subprocess
 import sys
 import threading
@@ -49,6 +50,10 @@ def main() -> int:
         # Even when told to listen on all addresses, serve this machine only.
         def verify_request(self, request, client_address):
             return client_address[0].startswith("127.")
+
+        def server_bind(self):
+            socketserver.TCPServer.server_bind(self)  # skip getfqdn: 35 s on some Macs
+            self.server_name, self.server_port = self.server_address[:2]
 
     server = Server(("0.0.0.0" if args.listen_all else "127.0.0.1", args.port), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()

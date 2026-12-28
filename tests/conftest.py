@@ -7,20 +7,30 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import socket
+import socketserver
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 
+from fleetbench import serve_run
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+    """A port that is free on every address and stays free until a test uses it.
+
+    It comes from below the ephemeral ranges, so no bind to port 0 and no
+    outgoing connection can take it in between.
+    """
+    while True:
+        port = random.randrange(20000, 30000)
+        if serve_run._bindable(port):
+            return port
 
 
 def port_open(port: int) -> bool:
@@ -39,6 +49,12 @@ def alive(pid: int) -> bool:
     except OSError:
         return True
     return stat.rsplit(")", 1)[1].split()[0] != "Z"
+
+
+class LoopbackServer(ThreadingHTTPServer):
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)  # skip getfqdn: 35 s on some Macs
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 class FakeChat:
@@ -72,7 +88,7 @@ class FakeChat:
             def log_message(self, *args):
                 pass
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = LoopbackServer(("127.0.0.1", 0), Handler)
         self.port = self.server.server_address[1]
         self.url = f"http://127.0.0.1:{self.port}/v1"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()

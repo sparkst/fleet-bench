@@ -159,9 +159,14 @@ def out(*args: str) -> str:
     return git(*args).stdout.decode("utf-8", errors="replace")
 
 
+def tree_entry(revision: str, path: str) -> list:
+    """[mode, type, object id, ...] of ``path`` at ``revision``; empty when absent."""
+    return git("ls-tree", "-z", revision, "--", path).stdout.split()
+
+
 def blob(revision: str, path: str) -> str | None:
     """The file's content at ``revision``; None when it is not a file there."""
-    entry = git("ls-tree", "-z", revision, "--", path).stdout.split()
+    entry = tree_entry(revision, path)
     if len(entry) < 3 or entry[1] != b"blob":
         return None
     return out("cat-file", "blob", entry[2].decode("ascii"))
@@ -178,14 +183,16 @@ def commit_findings(sha: str, rules: list) -> list[str]:
     ).stdout
     for encoded in sorted(set(changed.split(b"\0")) - {b""}):
         path = os.fsdecode(encoded)
-        new = blob(sha, path)
-        if new is None:  # deleted, or a submodule link
+        if not tree_entry(sha, path):  # deleted
             continue
-        old = [content for parent in parents if (content := blob(parent, path)) is not None]
         in_path = kinds_in(path, rules)
         shown = "<path withheld>" if in_path else path
-        if not old:
+        if not any(tree_entry(parent, path) for parent in parents):
             findings += [f"commit {short} {shown} (file name): {kind}" for kind in in_path]
+        new = blob(sha, path)
+        if new is None:  # a submodule link publishes only its path
+            continue
+        old = [content for parent in parents if (content := blob(parent, path)) is not None]
         # A line any parent already has is not added by this commit.
         known = {line for content in old for line in content.split("\n")}
         for number, line in enumerate(new.split("\n"), 1):

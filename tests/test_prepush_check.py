@@ -155,6 +155,16 @@ def test_content_added_by_a_merge_resolution(clone):
     clone.assert_refused(kind="home-path")
 
 
+def test_name_in_a_submodule_path(clone):
+    # A submodule entry has no content here, only a path. Added, then removed.
+    path = f"vendor/{HOST}"
+    clone.git("update-index", "--add", "--cacheinfo", f"160000,{clone.head()},{path}")
+    clone.git("commit", "-q", "-m", "add an entry")
+    clone.git("update-index", "--force-remove", path)
+    clone.git("commit", "-q", "-m", "remove it")
+    never_prints(clone.assert_refused(kind="hosts"), HOST)
+
+
 def test_binary_file_is_scanned(clone):
     clone.commit("blob.bin", f"\0\1{KEY}\0")
     clone.assert_refused(kind="secrets")
