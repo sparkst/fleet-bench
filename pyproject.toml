@@ -30,4 +30,5 @@ include = ["fleetbench*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
+pythonpath = [".", "scripts", "tests"]
+addopts = "-q -rs"

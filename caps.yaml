@@ -25,6 +25,9 @@ providers:
   hetzner:
     max_calls: 500        # per-host daily self-budget (free)
     rpm: 0
+  local:
+    max_calls: 0          # a server on this machine; nothing to budget
+    rpm: 0
 
 judge:
   max_calls: 500          # private overlay: stop the judge at 60% 5-hour

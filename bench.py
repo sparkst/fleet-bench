@@ -2,9 +2,10 @@
 """fleet-bench command line interface.
 
 Commands:
-  run     Run a benchmark from a run-config YAML and write JSONL + manifest.
-  report  Render a markdown report from a run directory.
-  info    List available providers and datasets.
+  run        Run a benchmark from a run-config YAML and write JSONL + manifest.
+  report     Render a markdown report from a run directory.
+  info       List available providers and datasets.
+  serve-run  Run one command against a local model server, then stop the server.
 
 Keys come from environment variables only (GROQ_API_KEY, HETZNER_EXPERIMENTS_TOKEN;
 the Claude/Codex/Copilot legs use their logged-in CLIs). Nothing secret is read
@@ -21,13 +22,55 @@ from pathlib import Path
 import yaml
 
 from fleetbench import datasets as ds
+from fleetbench import serve_run
 from fleetbench.providers import provider_names
+from fleetbench.providers.local import base_url_from_env
 from fleetbench.reporter import render
 from fleetbench.runner import RunConfig, Runner, merge, merge_manifests
 
 
+def _in_checkout(path: Path) -> bool:
+    """True when ``path``, with symlinks followed, lies inside a fleet-bench tree."""
+    return any(
+        (folder / "bench.py").is_file() and (folder / "fleetbench").is_dir()
+        for folder in path.resolve().parents
+    )
+
+
+def _local_refusal(config: RunConfig, results_root: str) -> str | None:
+    """Why a run that uses provider `local` must not start, or None."""
+    entries = [  # this host's entries only, selected as Runner selects them
+        p for p in config.providers
+        if p.get("name") == "local" and p.get("host", config.host) == config.host
+    ]
+    judge = config.judge or {}  # an empty `judge:` key loads as None
+    judges = (judge.get("provider"), judge.get("calibration_provider"))
+    if not entries and "local" not in judges:
+        return None
+    try:
+        base_url_from_env()
+    except ValueError as exc:
+        return str(exc)
+    for entry in entries:
+        models = (entry.get("overrides") or {}).get("models")
+        if not isinstance(models, list) or not models:
+            return "provider local needs a non-empty overrides.models list in the run config"
+    out_dir = Path(results_root) / f"{config.date}-{config.suite}"
+    for name in (f"results-{config.host}.jsonl", f"manifest-{config.host}.json"):
+        if _in_checkout(out_dir / name):
+            return (
+                "provider local cannot write results inside the public checkout; "
+                "pass --results with a folder outside it"
+            )
+    return None
+
+
 def cmd_run(args) -> int:
     config = RunConfig.from_dict(yaml.safe_load(Path(args.config).read_text(encoding="utf-8")))
+    refusal = _local_refusal(config, args.results)
+    if refusal:
+        print(f"refused: {refusal}", file=sys.stderr)
+        return 64
     runner = Runner(config, caps_path=args.caps, results_root=args.results)
     result = runner.run()
     print(f"wrote {len(result['rows'])} rows to {result['out_dir']}")
@@ -64,6 +107,9 @@ def cmd_info(args) -> int:
 
 
 def main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["serve-run"]:  # owns its arguments: everything after -- is the command
+        return serve_run.main(argv[1:])
     parser = argparse.ArgumentParser(prog="fleetbench", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -80,6 +126,8 @@ def main(argv=None) -> int:
 
     p_info = sub.add_parser("info", help="list providers and datasets")
     p_info.set_defaults(func=cmd_info)
+
+    sub.add_parser("serve-run", help="run one command against a local model server")
 
     args = parser.parse_args(argv)
     return args.func(args)
