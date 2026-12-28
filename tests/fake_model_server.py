@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import socket
 import socketserver
 import subprocess
 import sys
@@ -27,6 +28,7 @@ def main() -> int:
     parser.add_argument("--mode", default="ok", choices=["ok", "exit", "unhealthy", "die"])
     parser.add_argument("--die-file", default="")
     parser.add_argument("--listen-all", action="store_true")
+    parser.add_argument("--second-listener", default="", help="address of one more listener")
     args = parser.parse_args()
 
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
@@ -54,6 +56,11 @@ def main() -> int:
         def server_bind(self):
             socketserver.TCPServer.server_bind(self)  # skip getfqdn: 35 s on some Macs
             self.server_name, self.server_port = self.server_address[:2]
+
+    if args.second_listener:  # on another port; it never accepts, so it serves no one
+        extra = socket.socket()
+        extra.bind((args.second_listener, 0))
+        extra.listen()
 
     server = Server(("0.0.0.0" if args.listen_all else "127.0.0.1", args.port), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()

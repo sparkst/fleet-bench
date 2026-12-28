@@ -31,12 +31,29 @@ PLANTED = {
         "hf_" + "Q" * 34,
         "gh" + "p_" + "a1" * 20,
         "org_" + "abc1234567890def",
+        "key=AI" + "za" + "Ab1_" * 8 + "xyz",  # Google API
+        "1234567890" + ":AA" + "b1_-" * 8 + "c",  # Telegram bot
+        "https://api.telegram.org/bot" + "123456789" + ":AA" + "b1_-" * 8 + "c/getMe",
+        "dp." + "st.dev." + "a1B2" * 10,  # Doppler service
+        "dp." + "pt." + "a1B2" * 11,  # Doppler personal
+        "tv" + "ly-" + "a1B2" * 8,  # Tavily
+        "tv" + "ly-dev-" + "a1B2" * 8,
     ],
     "home-path": [
         "/Us" + "ers/alice/x", "path=/ho" + "me/bob", "log\\n/ho" + "me/bob/x",
+        # A compiler flag letter right before the path.
+        "cc -I/Us" + "ers/alice/include", "-L/ho" + "me/bob/lib",
+        "gcc -isystem/ho" + "me/bob/include",
+        # Under a mount.
+        "/va" + "r/ho" + "me/bob/x", "/mn" + "t/c/Us" + "ers/alice",
+        "-I/mn" + "t/data/ho" + "me/bob",
+        # The root user's home.
+        "HOME=/ro" + "ot", "cat /ro" + "ot/.netrc", "/va" + "r/ro" + "ot/notes",
+        "/private/va" + "r/ro" + "ot/notes",
     ],
     "tailnet-address": [
         "100." + "64.0.1", "100." + "101.102.103", "http://100." + "127.255.254:8080",
+        "fd7a:" + "115c:a1e0::1", "http://[FD7A:" + "115C:A1E0:ab12::53]:8080",
     ],
     "internal-identifier": ["x.ts" + ".net", "192." + "168.1.1"],
 }
@@ -51,6 +68,17 @@ NOT_PLANTED = [
     "version 2100." + "64.0.1",
     "task-runner-configuration-options-2026",
     "hf_hub_download_with_a_long_function_name",
+    "cc -I/usr/include -L/usr/lib",
+    "/va" + "r/log/system.log",
+    "/mn" + "t/data/models",
+    "./ro" + "otfs/etc and /ro" + "otfs",
+    "https://example.com/ro" + "ot/page",
+    "https://example.com/va" + "r/ho" + "me",
+    "AI" + "za-prefixed keys",
+    "12:34:56 and port 123456:8080",
+    "dp." + "st.dev.<token>",
+    "tv" + "ly-<your-key>",
+    "fd00::1 and fd7a:" + "115c:beef::1",
 ]
 
 NAMES = {

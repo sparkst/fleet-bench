@@ -8,6 +8,9 @@ SIGINT, SIGTERM, SIGHUP or SIGQUIT. Only those two groups are ever signalled, so
 a server this tool did not start is never touched. SIGKILL of this process
 cannot be handled and leaves the server running.
 
+Until the server is healthy, every TCP port its process group listens on must be
+on loopback. A listener opened after that is not seen.
+
 Exit codes: 64 bad config or refused argument, 69 port or lock busy, 70 the
 server did not start or died. Otherwise the command's own exit code.
 """
@@ -185,15 +188,17 @@ def parse_lsof(text: str) -> list[str]:
     ]
 
 
-def lsof_listeners(port: int, pgid: Optional[int] = None) -> list[str]:
+def lsof_listeners(port: Optional[int], pgid: Optional[int] = None) -> list[str]:
     """Addresses lsof shows listening on ``port``, optionally of one process group.
 
-    Without root, lsof lists only the current user's sockets, so an empty answer
-    does not prove the port is free. Raises when lsof cannot give an answer.
+    A ``port`` of None means every TCP port. Without root, lsof lists only the
+    current user's sockets, so an empty answer does not prove the port is free.
+    Raises when lsof cannot give an answer.
     """
     group = [] if pgid is None else ["-a", "-g", str(pgid)]
+    where = "-iTCP" if port is None else f"-iTCP:{port}"
     done = subprocess.run(
-        [LSOF, "-w", "-nP", *group, f"-iTCP:{port}", "-sTCP:LISTEN", "-Fn"],
+        [LSOF, "-w", "-nP", *group, where, "-sTCP:LISTEN", "-Fn"],
         capture_output=True, text=True, timeout=30,
     )
     # lsof exits 1 with no output when nothing matches.
@@ -279,14 +284,15 @@ def _wait_until_healthy(cfg: dict, server: subprocess.Popen, stop: list) -> None
                 healthy = True
         except (OSError, http.client.HTTPException):
             healthy = False
-        try:
-            bound = lsof_listeners(port, pgid=server.pid)  # only the server's group
+        try:  # only the server's group
+            bound = lsof_listeners(port, pgid=server.pid)
+            every_port = lsof_listeners(None, pgid=server.pid)
         except (OSError, subprocess.SubprocessError):
             raise Refusal(EX_SERVER, "cannot read the server's listening address (lsof)")
-        if not all(map(is_loopback, bound)):
+        if not all(map(is_loopback, bound + every_port)):
             raise Refusal(
                 EX_CONFIG,
-                f"server bind address is not localhost: port {port} listens beyond this machine",
+                "server bind address is not localhost: its processes listen beyond this machine",
             )
         if healthy:
             if not bound:  # something answers, but the bind address cannot be shown

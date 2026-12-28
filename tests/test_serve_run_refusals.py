@@ -189,6 +189,23 @@ def test_server_that_listens_on_all_addresses_is_stopped(rig):
     assert not port_open(rig.port)
 
 
+def test_second_listener_beyond_loopback_is_stopped(rig):
+    # The configured port is on loopback; another port is open on all addresses.
+    config = rig.config("--second-listener", "0.0.0.0")
+    rc, err, spawned = run_spied(rig, config, rig.command())
+    assert rc == 64, err
+    assert "bind address" in err
+    assert "fake_command" not in spawned  # the wrapped command never ran
+    rig.assert_gone(2)
+    assert not port_open(rig.port)
+
+
+def test_second_listener_on_loopback_is_allowed(rig):
+    config = rig.config("--second-listener", "127.0.0.1")
+    rc, _, err = rig.run(config, rig.command())
+    assert rc == 0, err
+
+
 @pytest.mark.parametrize("change", [
     {"server_cmd": None}, {"port": "8080"}, {"port": 70000}, {"health_path": "health"},
     {"start_timeout_s": 0}, {"must_be_free_ports": 8080}, {"model_id": None},

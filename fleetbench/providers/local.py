@@ -29,7 +29,10 @@ def base_url_from_env() -> str:
         loopback = host == "localhost" or ipaddress.ip_address(host).is_loopback
     except ValueError:
         loopback = False
-    if parts.scheme not in ("http", "https") or "@" in parts.netloc or not loopback:
+    # urllib percent-decodes the authority before it connects, so a "%" there (an
+    # IPv6 zone id allows one) can name another host than the one checked here.
+    odd = "@" in parts.netloc or "%" in parts.netloc
+    if parts.scheme not in ("http", "https") or odd or not loopback:
         raise ValueError(f"{BASE_URL_VAR} must be an http(s) URL on a loopback host")
     return url
 

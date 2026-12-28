@@ -74,8 +74,9 @@ The run writes `results/<date>-<suite>/results-<host>.jsonl` and a
 
 Provider `local` sends requests to the OpenAI-compatible server named by
 `FLEETBENCH_LOCAL_BASE_URL`. The host must be loopback, shell proxy variables are
-ignored and redirects are not followed. The run config names the models and the
-limits (the built-in 1024 tokens and 120 s are too small for local coding work):
+ignored and redirects are not followed. A `%` or `@` in the host and port part of
+the URL is refused. The run config names the models and the limits (the built-in
+1024 tokens and 120 s are too small for local coding work):
 
 ```yaml
 providers:
@@ -120,11 +121,13 @@ with each model path (the value of `-m`, `--model`, `--model-path`, `-md` or
 `--model-draft`) cut to its file name.
 
 Exit codes: 64 bad config or refused argument (including a server that listens
-beyond loopback), 69 a listed port or the hold lock is busy, 70 the server did not
-start or died. Any other code is the command's own. The server and the command
-each get their own process group and only those two groups are signalled, so a
-server that something else started is never stopped. A server that moves itself to
-a new session, or a `kill -9` of `serve-run`, leaves it running.
+beyond loopback on any TCP port), 69 a listed port or the hold lock is busy, 70 the
+server did not start or died. The listening check runs until the server is healthy;
+a listener opened after that is not seen. Any other code is the command's own. The
+server and the command each get their own process group and only those two groups
+are signalled, so a server that something else started is never stopped. A server
+that moves itself to a new session, or a `kill -9` of `serve-run`, leaves it
+running.
 
 `serve-run` needs `lsof`. A port counts as busy when `lsof` shows a listener on any
 address or when the port cannot be bound, which also catches another user's
@@ -221,8 +224,8 @@ Some open loopback sockets to fake servers; none starts a real model.
 
 Everything pushed here is public for good, so there are two layers.
 
-1. CI: a hygiene test rejects secret shapes, home paths, tailnet addresses and
-   internal identifiers, and enforces ASCII-only, em-dash-free text.
+1. CI: a hygiene test rejects secret shapes, home paths, tailnet addresses (IPv4
+   and IPv6) and internal identifiers, and enforces ASCII-only, em-dash-free text.
 2. Your machine: `python3 scripts/prepush_check.py --install` makes the script this
    clone's git pre-push hook. Every push is then scanned first, over each new
    commit's added lines, file names, message and author fields, and the ref names.

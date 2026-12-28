@@ -28,6 +28,12 @@ HOOK_MARKER = "# fleet-bench prepush_check"
 
 # A word start, also right after an escaped newline or tab inside a JSON string.
 _START = r"(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))"
+# Where an absolute path starts: not inside a longer word or a URL, or right after
+# a compiler flag such as -I or -L.
+_PATH_START = (
+    r"(?:(?<![A-Za-z0-9._-])|(?<=\\[nrt])"
+    r"|(?:(?<![A-Za-z0-9._/-])|(?<=\\[nrt]))-{1,2}[A-Za-z]+)"
+)
 
 # Each pattern needs a realistic suffix, or is split, so that no literal in this
 # file matches itself.
@@ -45,12 +51,25 @@ PATTERNS = {
         r"gsk_[A-Za-z0-9]{40,}",
         # Provider account ids; a digit is required so plain words pass.
         r"\b(?:org|acct|account)[_-](?=[A-Za-z0-9]*\d)[A-Za-z0-9]{6,}\b",
+        # Google API, Telegram bot, Doppler and Tavily.
+        r"AIza[0-9A-Za-z_-]{35}",
+        r"(?<!\d)\d{6,16}:A[A-Za-z0-9_-]{34}",
+        r"dp\.(?:st|pt|ct|sa|said|scim|audit)\.(?:[A-Za-z0-9_-]+\.)?[A-Za-z0-9]{40,}",
+        r"tvly-[A-Za-z0-9_-]{24,}",
     ],
-    # A real user segment. Placeholders such as [user] or <you> do not match.
-    "home-path": [r"(?:(?<![A-Za-z0-9._-])|(?<=\\[nrt]))/(?:Users|home)/[A-Za-z0-9_]"],
-    # The carrier-grade NAT range, which tailnets use.
+    "home-path": [
+        # A real user segment, also below /var or /mnt. Placeholders such as
+        # [user] or <you> do not match.
+        _PATH_START
+        + r"(?:(?:(?:/private)?/var|/mnt)(?:/[A-Za-z0-9._-]+)*)?"
+        + r"/(?:Users|home)/[A-Za-z0-9_]",
+        # The root user's home, which has no user segment.
+        _PATH_START + r"(?:(?:/private)?/var)?/ro" + r"ot(?![A-Za-z0-9_-]|\.[A-Za-z0-9])",
+    ],
+    # The carrier-grade NAT range and the IPv6 range that tailnets use.
     "tailnet-address": [
-        r"(?<![\d.])100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])(?:\.\d{1,3}){2}(?!\d|\.\d)"
+        r"(?<![\d.])100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])(?:\.\d{1,3}){2}(?!\d|\.\d)",
+        r"(?i:fd7a" + r":115c:a1e0):",
     ],
     "internal-identifier": [
         re.escape(token)
