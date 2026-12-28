@@ -292,7 +292,7 @@ def _wait_until_healthy(cfg: dict, server: subprocess.Popen, stop: list) -> None
         if not all(map(is_loopback, bound + every_port)):
             raise Refusal(
                 EX_CONFIG,
-                "server bind address is not localhost: its processes listen beyond this machine",
+                "server bind address is not localhost: the server listens beyond this machine",
             )
         if healthy:
             if not bound:  # something answers, but the bind address cannot be shown

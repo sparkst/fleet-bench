@@ -53,7 +53,7 @@ PATTERNS = {
         r"\b(?:org|acct|account)[_-](?=[A-Za-z0-9]*\d)[A-Za-z0-9]{6,}\b",
         # Google API, Telegram bot, Doppler and Tavily.
         r"AIza[0-9A-Za-z_-]{35}",
-        r"(?<!\d)\d{6,16}:A[A-Za-z0-9_-]{34}",
+        r"\d{6}:A[A-Za-z0-9_-]{34}",  # no start rule: 6 or more digits, also after bot
         r"dp\.(?:st|pt|ct|sa|said|scim|audit)\.(?:[A-Za-z0-9_-]+\.)?[A-Za-z0-9]{40,}",
         r"tvly-[A-Za-z0-9_-]{24,}",
     ],

@@ -23,6 +23,12 @@ from fleetbench.providers.hetzner import HetznerProvider
 EM_DASH = chr(0x2014)
 EN_DASH = chr(0x2013)
 
+# Planted keys. Each has the shortest length its shape allows, unless it says more.
+BOT_URL = "https://api.telegram.org/bot"
+BOT_SECRET = ":AA" + "b1_-" * 8 + "c"  # holds both - and _
+DOPPLER_BODY = "a1B2" * 10
+DOPPLER_TYPES = ("ct", "pt", "st", "sa", "said", "scim", "audit")
+
 PLANTED = {
     "secrets": [
         "sk-" + "a" * 30,
@@ -31,29 +37,39 @@ PLANTED = {
         "hf_" + "Q" * 34,
         "gh" + "p_" + "a1" * 20,
         "org_" + "abc1234567890def",
-        "key=AI" + "za" + "Ab1_" * 8 + "xyz",  # Google API
-        "1234567890" + ":AA" + "b1_-" * 8 + "c",  # Telegram bot
-        "https://api.telegram.org/bot" + "123456789" + ":AA" + "b1_-" * 8 + "c/getMe",
-        "dp." + "st.dev." + "a1B2" * 10,  # Doppler service
-        "dp." + "pt." + "a1B2" * 11,  # Doppler personal
-        "tv" + "ly-" + "a1B2" * 8,  # Tavily
-        "tv" + "ly-dev-" + "a1B2" * 8,
+        "key=AI" + "za" + "Ab1_-" * 7,  # Google API, holds both - and _
+        # Telegram bot: 6, 10 and 20 digits, alone and in a web address.
+        "123456" + BOT_SECRET,
+        BOT_URL + "123456" + BOT_SECRET + "/getMe",
+        "1234567890" + BOT_SECRET,
+        BOT_URL + "1234567890" + BOT_SECRET + "/getMe",
+        "12345678901234567890" + BOT_SECRET,
+        # Doppler: each token type, then a service token with a config name.
+        *("dp." + kind + "." + DOPPLER_BODY for kind in DOPPLER_TYPES),
+        "dp." + "st.dev_a-b." + DOPPLER_BODY,
+        "tv" + "ly-" + "a1_-" * 6,  # Tavily
+        "tv" + "ly-dev-" + "a1B2" * 5,
     ],
     "home-path": [
         "/Us" + "ers/alice/x", "path=/ho" + "me/bob", "log\\n/ho" + "me/bob/x",
         # A compiler flag letter right before the path.
         "cc -I/Us" + "ers/alice/include", "-L/ho" + "me/bob/lib",
         "gcc -isystem/ho" + "me/bob/include",
+        "-I/ho" + "me/b", "-L/Us" + "ers/b", "-I/ro" + "ot", "-L/va" + "r/ho" + "me/b",
         # Under a mount.
+        "/va" + "r/ho" + "me/b", "/mn" + "t/a/Us" + "ers/b",
+        "/va" + "r/a.b_c-d/e/f/Us" + "ers/b",
         "/va" + "r/ho" + "me/bob/x", "/mn" + "t/c/Us" + "ers/alice",
         "-I/mn" + "t/data/ho" + "me/bob",
         # The root user's home.
-        "HOME=/ro" + "ot", "cat /ro" + "ot/.netrc", "/va" + "r/ro" + "ot/notes",
-        "/private/va" + "r/ro" + "ot/notes",
+        "/ro" + "ot", 'cd "/ro' + 'ot"', "/ro" + "ot/f", "/va" + "r/ro" + "ot",
+        "/va" + "r/ro" + "ot/f", "the home is /ro" + "ot.",
+        "HOME=/ro" + "ot", "cat /ro" + "ot/.netrc", "/private/va" + "r/ro" + "ot/notes",
     ],
     "tailnet-address": [
         "100." + "64.0.1", "100." + "101.102.103", "http://100." + "127.255.254:8080",
         "fd7a:" + "115c:a1e0::1", "http://[FD7A:" + "115C:A1E0:ab12::53]:8080",
+        "fd7a:" + "115c:a1e0:ab12:4843:cd96:6258:b1f9",  # all eight groups
     ],
     "internal-identifier": ["x.ts" + ".net", "192." + "168.1.1"],
 }
@@ -72,6 +88,9 @@ NOT_PLANTED = [
     "/va" + "r/log/system.log",
     "/mn" + "t/data/models",
     "./ro" + "otfs/etc and /ro" + "otfs",
+    "/ro" + "otfs",
+    "/ro" + "ot-x",
+    "/ro" + "ot.x",
     "https://example.com/ro" + "ot/page",
     "https://example.com/va" + "r/ho" + "me",
     "AI" + "za-prefixed keys",

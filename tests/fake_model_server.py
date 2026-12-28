@@ -29,10 +29,34 @@ def main() -> int:
     parser.add_argument("--die-file", default="")
     parser.add_argument("--listen-all", action="store_true")
     parser.add_argument("--second-listener", default="", help="address of one more listener")
+    parser.add_argument("--serve-outside-group", action="store_true")
     args = parser.parse_args()
 
-    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
-    Path(args.pidfile).write_text(json.dumps({"server": os.getpid(), "child": child.pid}))
+    extra = None
+    if args.second_listener:  # on another port; it never accepts, so it serves no one
+        extra = socket.socket()
+        extra.bind((args.second_listener, 0))
+        extra.listen()
+
+    if args.serve_outside_group:
+        # This process keeps only the second listener. A fork in a new session,
+        # named as the child in the pid file, serves the port.
+        served = os.fork()
+        if served:
+            Path(args.pidfile).write_text(json.dumps({"server": os.getpid(), "child": served}))
+            time.sleep(600)
+            return 0
+        os.setsid()
+        if extra:
+            extra.close()
+        quiet = os.open(os.devnull, os.O_WRONLY)  # let the test's pipes close
+        os.dup2(quiet, 1)
+        os.dup2(quiet, 2)
+        while not os.path.exists(args.pidfile):  # so the test can always stop it
+            time.sleep(0.01)
+    else:
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+        Path(args.pidfile).write_text(json.dumps({"server": os.getpid(), "child": child.pid}))
     print("fake server log line", flush=True)
     if args.mode == "exit":
         return 1
@@ -56,11 +80,6 @@ def main() -> int:
         def server_bind(self):
             socketserver.TCPServer.server_bind(self)  # skip getfqdn: 35 s on some Macs
             self.server_name, self.server_port = self.server_address[:2]
-
-    if args.second_listener:  # on another port; it never accepts, so it serves no one
-        extra = socket.socket()
-        extra.bind((args.second_listener, 0))
-        extra.listen()
 
     server = Server(("0.0.0.0" if args.listen_all else "127.0.0.1", args.port), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
