@@ -16,10 +16,12 @@ from .codex_cli import CodexCLIProvider
 from .copilot_cli import CopilotCLIProvider
 from .groq import GroqProvider
 from .hetzner import HetznerProvider
+from .local import LocalProvider
 
 PROVIDERS: dict[str, type[Provider]] = {
     "groq": GroqProvider,
     "hetzner": HetznerProvider,
+    "local": LocalProvider,
     "anthropic": AnthropicCLIProvider,
     "codex": CodexCLIProvider,
     "copilot": CopilotCLIProvider,

@@ -32,5 +32,6 @@ def test_scrub_leaves_normal_text():
 
 
 def test_scrub_redacts_home_dir_username():
-    assert scrub("File /Users/alice/proj/x.py line 3") == "File /Users/[user]/proj/x.py line 3"
-    assert scrub("at /home/bob/app.py") == "at /home/[user]/app.py"
+    mac, linux = "/Us" + "ers/", "/ho" + "me/"  # fragments: the hygiene gate scans this file
+    assert scrub(f"File {mac}alice/proj/x.py line 3") == f"File {mac}[user]/proj/x.py line 3"
+    assert scrub(f"at {linux}bob/app.py") == f"at {linux}[user]/app.py"

@@ -178,6 +178,8 @@ class Runner:
             "task_type": item.meta.get("task_type"),
             "ts": _now(),
         }
+        if completion.raw_meta.get("finish_reason") == "length":
+            row["cut"] = True  # the reply stopped at the output limit
         if completion.is_na:
             row["score"] = None
             row["passed"] = None

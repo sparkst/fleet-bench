@@ -35,6 +35,9 @@ class OpenAICompatProvider(Provider):
     models that need it, ``extra_body`` (for example Qwen's thinking toggle).
     """
 
+    # A subclass with its own transport rules sets this; None means _OPENER.
+    opener: Optional[urllib.request.OpenerDirector] = None
+
     def __init__(
         self,
         *,
@@ -87,7 +90,7 @@ class OpenAICompatProvider(Provider):
         req.add_header("Accept", "application/json")
         started = time.monotonic()
         try:
-            with _OPENER.open(req, timeout=self.timeout_s) as resp:
+            with (self.opener or _OPENER).open(req, timeout=self.timeout_s) as resp:
                 raw = resp.read().decode("utf-8")
             latency = time.monotonic() - started
         except urllib.error.HTTPError as exc:

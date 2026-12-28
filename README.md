@@ -31,6 +31,7 @@ a run.
 | Anthropic | `claude -p --model <model>` (prompt on stdin) | logged-in `claude` CLI |
 | Codex | `codex exec --skip-git-repo-check --json --model <model>` (prompt on stdin) | logged-in `codex` CLI |
 | Copilot | `copilot -s --allow-all-tools --model <model> -p <prompt>` | logged-in `copilot` CLI |
+| local | HTTP (OpenAI-compatible) to a server on this machine | `FLEETBENCH_LOCAL_BASE_URL` (no key) |
 
 Keys are read from environment variables only; nothing secret is stored in this
 repo. A model that is not available on a plan is reported as `n/a`, never silently
@@ -68,6 +69,62 @@ fleetbench report --run-dir results/2026-09-17-phase1
 The run writes `results/<date>-<suite>/results-<host>.jsonl` and a
 `manifest.json` (models, datasets, pinned sample ids, caps, git sha, timestamps).
 `report` merges the per-host JSONL files and writes `reports/<run-id>.md`.
+
+### Local models
+
+Provider `local` sends requests to the OpenAI-compatible server named by
+`FLEETBENCH_LOCAL_BASE_URL`. The host must be loopback, shell proxy variables are
+ignored and redirects are not followed. The run config names the models and the
+limits (the built-in 1024 tokens and 120 s are too small for local coding work):
+
+```yaml
+providers:
+  - name: local
+    overrides:
+      models: [my-local-model]
+      max_tokens: 16384
+      timeout_s: 900
+```
+
+`run` exits 64 when the variable or the model list is missing, or when the results
+folder is inside this checkout; pass `--results <folder outside it>`. A reply that
+stopped at the output limit has `cut: true` in its row. `report` writes to
+`reports/` by default, so give it `--out <path outside the checkout>` for a local
+run that must stay private.
+
+### serve-run: load a model for one command
+
+```
+fleetbench serve-run --config server.yaml -- \
+  fleetbench run --config local.yaml --results ../local-results
+```
+
+`serve-run` starts the server, waits until it answers, runs the command and then
+stops the server, whether the command succeeded, failed or was interrupted.
+
+```yaml
+server_cmd: [llama-server, -m, /path/to/model.gguf, --host, 127.0.0.1, --port, "8090"]
+port: 8090
+health_path: /health
+start_timeout_s: 600
+must_be_free_ports: []       # other ports that must have no listener
+hold_lock_path: ~/model.lock # optional; held while any process has it open
+model_id: my-local-model
+context_window: 65536
+runtime_version: "llama.cpp <build>"
+```
+
+The command sees `FLEETBENCH_LOCAL_BASE_URL`, `FLEETBENCH_SERVER_PID`,
+`FLEETBENCH_SERVER_CONFIG_HASH` and `FLEETBENCH_SHA`. The hash covers the config
+with each model path (the value of `-m`, `--model`, `--model-path`, `-md` or
+`--model-draft`) cut to its file name.
+
+Exit codes: 64 bad config or refused argument (including a server that listens
+beyond loopback), 69 a listed port or the hold lock is busy, 70 the server did not
+start or died. Any other code is the command's own. The server and the command
+each get their own process group and only those two groups are signalled, so a
+server that something else started is never stopped. A server that moves itself to
+a new session, or a `kill -9` of `serve-run`, leaves it running.
 
 ### Rate limits, caps, and budgets
 
@@ -152,9 +209,45 @@ pytest
 ```
 
 All unit tests run offline (no network, no CLI). CI runs them on every push and PR.
-A secret-pattern test guards against committing secrets, checks for internal
-identifiers, and enforces ASCII-only, em-dash-free text. Running `gitleaks` locally
-as a pre-commit hook is a recommended extra.
+Some open loopback sockets to fake servers; none starts a real model.
+
+### Public-repo gate
+
+Everything pushed here is public for good, so there are two layers.
+
+1. CI: a hygiene test rejects secret shapes, home paths, tailnet addresses and
+   internal identifiers, and enforces ASCII-only, em-dash-free text.
+2. Your machine: `python3 scripts/prepush_check.py --install` makes the script this
+   clone's git pre-push hook. Every push is then scanned first, over each new
+   commit's added lines, file names, message and author fields, and the ref names.
+   It is refused when something matches or when the check cannot run.
+
+The hook also needs a private name list, never committed, named by
+`FLEETBENCH_PRIVATE_NAMES_FILE`. It has four sections, none empty:
+
+```
+[hosts]
+<every machine name, one per line>
+[account]
+<your account name; matched with its capitals>
+[repos]
+<private repository names; write one that is an ordinary word as owner/name>
+[tasks]
+<task ids>
+```
+
+Entries match whole words in any capitals. An entry that is already public in this
+tree, such as a vendor name, would refuse every run of the name scan.
+
+Check a pull request title and body before each post or edit:
+
+```
+python3 scripts/prepush_check.py --text title-and-body.md
+```
+
+With the variable set, `pytest` also scans the tree for those names. Without it
+that one test is skipped with `name scan not run`. Running `gitleaks` locally as a
+pre-commit hook is a recommended extra.
 
 ## License
 
