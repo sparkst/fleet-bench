@@ -39,7 +39,10 @@ def _in_checkout(path: Path) -> bool:
 
 def _local_refusal(config: RunConfig, results_root: str) -> str | None:
     """Why a run that uses provider `local` must not start, or None."""
-    entries = [p for p in config.providers if p.get("name") == "local"]
+    entries = [  # this host's entries only, selected as Runner selects them
+        p for p in config.providers
+        if p.get("name") == "local" and p.get("host", config.host) == config.host
+    ]
     judge = config.judge or {}  # an empty `judge:` key loads as None
     judges = (judge.get("provider"), judge.get("calibration_provider"))
     if not entries and "local" not in judges:

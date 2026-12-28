@@ -15,6 +15,7 @@ server did not start or died. Otherwise the command's own exit code.
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import http.client
 import ipaddress
@@ -23,11 +24,13 @@ import os
 import shlex
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import time
 import urllib.request
 from pathlib import Path
+from typing import Optional
 
 import yaml
 
@@ -37,7 +40,9 @@ from .providers.openai_compat import _NoRedirect
 EX_CONFIG, EX_BUSY, EX_SERVER = 64, 69, 70
 
 LSOF = shutil.which("lsof") or "/usr/sbin/lsof"
-NETSTAT = "/usr/sbin/netstat"  # used on macOS; Linux reads /proc/net
+# macOS refuses to bind a port for up to 30 s after a server on it closed. Linux
+# binds past that with SO_REUSEADDR and needs no wait.
+BIND_WAIT_S = 35.0 if sys.platform == "darwin" else 0.0
 PACKAGE_ROOT = Path(__file__).resolve().parent.parent
 
 LOCAL_BIND = ("127.0.0.1", "localhost")
@@ -171,56 +176,58 @@ def lock_held(path: str) -> bool:
     return not (done.returncode == 1 and not done.stdout and not done.stderr)
 
 
-def parse_proc_net(text: str) -> list[tuple[str, int]]:
-    """Listening (address, port) pairs from Linux /proc/net/tcp or tcp6."""
-    found = []
-    for line in text.splitlines()[1:]:
-        fields = line.split()
-        if len(fields) < 4 or fields[3] != "0A":  # 0A is LISTEN
-            continue
-        address, port = fields[1].split(":")
-        raw = bytes.fromhex(address)
-        raw = b"".join(raw[i:i + 4][::-1] for i in range(0, len(raw), 4))
-        found.append((str(ipaddress.ip_address(raw)), int(port, 16)))
-    return found
+def parse_lsof(text: str) -> list[str]:
+    """Listening addresses in `lsof -Fn` output: lines such as n127.0.0.1:8080."""
+    return [
+        line[1:].rpartition(":")[0].strip("[]").split("%")[0]
+        for line in text.splitlines()
+        if line.startswith("n")
+    ]
 
 
-def parse_netstat(text: str) -> list[tuple[str, int]]:
-    """Listening (address, port) pairs from macOS `netstat -an -p tcp`."""
-    found = []
-    for line in text.splitlines():
-        fields = line.split()
-        if len(fields) < 6 or fields[-1] != "LISTEN" or not fields[0].startswith("tcp"):
-            continue
-        host, _, port = fields[3].rpartition(".")
-        if not port.isdigit():
-            continue
-        host = host.split("%")[0]
-        if host == "*":
-            host = "0.0.0.0" if fields[0] == "tcp4" else "::"
-        found.append((host, int(port)))
-    return found
+def lsof_listeners(port: int, pgid: Optional[int] = None) -> list[str]:
+    """Addresses lsof shows listening on ``port``, optionally of one process group.
+
+    Without root, lsof lists only the current user's sockets, so an empty answer
+    does not prove the port is free. Raises when lsof cannot give an answer.
+    """
+    group = [] if pgid is None else ["-a", "-g", str(pgid)]
+    done = subprocess.run(
+        [LSOF, "-w", "-nP", *group, f"-iTCP:{port}", "-sTCP:LISTEN", "-Fn"],
+        capture_output=True, text=True, timeout=30,
+    )
+    # lsof exits 1 with no output when nothing matches.
+    if done.returncode not in (0, 1) or done.stderr:
+        raise OSError("lsof failed")
+    return parse_lsof(done.stdout)
 
 
-def listeners() -> list[tuple[str, int]]:
-    """Every listening TCP socket on this machine, whoever owns it."""
-    if sys.platform == "darwin":
-        done = subprocess.run(
-            [NETSTAT, "-an", "-p", "tcp"], capture_output=True, text=True, timeout=30, check=True
-        )
-        return parse_netstat(done.stdout)
-    found = parse_proc_net(Path("/proc/net/tcp").read_text())
-    ipv6 = Path("/proc/net/tcp6")
-    if ipv6.exists():
-        found += parse_proc_net(ipv6.read_text())
-    return found
+def _bindable(port: int) -> bool:
+    for family, address in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
+        try:
+            with socket.socket(family, socket.SOCK_STREAM) as probe:
+                if sys.platform == "linux":  # ignore closed connections, not listeners
+                    probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                if family == socket.AF_INET6:
+                    probe.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                probe.bind((address, port))  # never listens, so accepts nothing
+        except OSError as exc:
+            if family == socket.AF_INET6 and exc.errno in (
+                errno.EAFNOSUPPORT, errno.EADDRNOTAVAIL
+            ):
+                continue  # this machine has no IPv6
+            return False
+    return True
 
 
-def _listeners_or_refuse(code: int) -> list[tuple[str, int]]:
-    try:
-        return listeners()
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        raise Refusal(code, f"cannot list listening ports ({type(exc).__name__})")
+def port_taken(port: int) -> bool:
+    """True when the port cannot be bound, whoever holds it and on any address."""
+    deadline = time.monotonic() + BIND_WAIT_S
+    while not _bindable(port):
+        if time.monotonic() >= deadline:
+            return True
+        time.sleep(0.5)
+    return False
 
 
 def is_loopback(address: str) -> bool:
@@ -272,13 +279,21 @@ def _wait_until_healthy(cfg: dict, server: subprocess.Popen, stop: list) -> None
                 healthy = True
         except (OSError, http.client.HTTPException):
             healthy = False
-        bound = [a for a, p in _listeners_or_refuse(EX_SERVER) if p == port]
+        try:
+            bound = lsof_listeners(port, pgid=server.pid)  # only the server's group
+        except (OSError, subprocess.SubprocessError):
+            raise Refusal(EX_SERVER, "cannot read the server's listening address (lsof)")
         if not all(map(is_loopback, bound)):
             raise Refusal(
                 EX_CONFIG,
                 f"server bind address is not localhost: port {port} listens beyond this machine",
             )
-        if healthy and bound:
+        if healthy:
+            if not bound:  # something answers, but the bind address cannot be shown
+                raise Refusal(
+                    EX_SERVER,
+                    f"port {port} answers but the server's processes hold no listener on it",
+                )
             return
         if time.monotonic() >= deadline:
             raise Refusal(EX_SERVER, "the server was not healthy within start_timeout_s")
@@ -295,9 +310,14 @@ def _refuse_before_start(cfg: dict, argv: list[str], command: list[str]) -> None
         raise Refusal(EX_CONFIG, "no runnable command after --")
     if "hold_lock_path" in cfg and lock_held(cfg["hold_lock_path"]):
         raise Refusal(EX_BUSY, "the hold lock is held")
-    used = {port for _, port in _listeners_or_refuse(EX_BUSY)}
+    # Two sources: lsof names this user's listeners on any address, and the bind
+    # probe catches the ones lsof cannot see.
     for port in [cfg["port"], *cfg["must_be_free_ports"]]:
-        if port in used:
+        try:
+            seen = lsof_listeners(port)
+        except (OSError, subprocess.SubprocessError):
+            raise Refusal(EX_BUSY, f"cannot check port {port} with lsof; treating it as busy")
+        if seen or port_taken(port):
             raise Refusal(EX_BUSY, f"port {port} is already in use")
 
 

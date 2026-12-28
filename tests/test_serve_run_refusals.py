@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import os
 import socket
+import sys
 
 import pytest
 
-from conftest import port_open
+from conftest import free_port, port_open
 from fleetbench import serve_run
 from serve_helpers import Rig
 
@@ -32,14 +34,23 @@ def spawn_spy(log):
     )
 
 
-def run_spied(rig, config, command):
+def run_spied(rig, config, command, patch=""):
     log = rig.tmp / "spawned.log"
-    rc, _, err = rig.run(config, command, prelude=spawn_spy(log))
+    prelude = f"{spawn_spy(log)}; {patch}" if patch else spawn_spy(log)
+    rc, _, err = rig.run(config, command, prelude=prelude)
     return rc, err, log.read_text() if log.exists() else ""
 
 
-def assert_refused(rig, config, code, *words, command=None):
-    rc, err, spawned = run_spied(rig, config, rig.command() if command is None else command)
+def patched(statement):
+    return f"from fleetbench import serve_run; {statement}"
+
+
+NO_LSOF_LISTENERS = patched("serve_run.lsof_listeners = lambda *a, **k: []")
+
+
+def assert_refused(rig, config, code, *words, command=None, patch=""):
+    command = rig.command() if command is None else command
+    rc, err, spawned = run_spied(rig, config, command, patch)
     assert rc == code, err
     for word in words:
         assert word in err
@@ -74,6 +85,66 @@ def test_own_port_in_use(rig):
     with listener(socket.AF_INET, "127.0.0.1") as sock:
         port = sock.getsockname()[1]
         assert_refused(rig, rig.config(port=port), 69, str(port), "in use")
+
+
+@pytest.mark.parametrize("family,address", [
+    (socket.AF_INET, "127.0.0.1"),
+    (socket.AF_INET6, "::1"),
+    pytest.param(socket.AF_INET, "127.0.0.2", marks=pytest.mark.skipif(
+        sys.platform != "linux", reason="only Linux has this address by default")),
+])
+def test_port_in_use_by_a_listener_lsof_cannot_see(rig, family, address):
+    # Without root, lsof does not list another user's sockets; binding still fails.
+    with listener(family, address) as sock:
+        port = sock.getsockname()[1]
+        patch = f"{NO_LSOF_LISTENERS}; serve_run.BIND_WAIT_S = 0"
+        assert_refused(rig, rig.config(must_be_free_ports=[port]), 69, "in use", patch=patch)
+
+
+def test_a_free_port_is_not_reported_as_taken():
+    assert serve_run.port_taken(free_port()) is False
+
+
+def test_port_check_that_cannot_run_counts_as_busy(rig):
+    patch = patched(f"serve_run.LSOF = {str(rig.tmp / 'missing')!r}")
+    assert_refused(rig, rig.config(), 69, "lsof", patch=patch)
+
+
+def test_healthy_port_with_no_listener_in_the_server_group_is_refused(rig):
+    # An empty listener table cannot show the bind address, so it is not trusted.
+    rc, err, spawned = run_spied(rig, rig.config(), rig.command(), NO_LSOF_LISTENERS)
+    assert rc == 70, err
+    assert "no listener" in err
+    assert "fake_command" not in spawned
+    rig.assert_gone(2)
+    assert not port_open(rig.port)
+
+
+# The shape `lsof -w -nP -iTCP:PORT -sTCP:LISTEN -Fn` prints: one `p` line per
+# process, then an `f` and an `n` line per socket.
+LSOF_TEXT = (
+    "p512\nf7\nn127.0.0.1:8080\nf8\nn[::1]:8080\n"
+    "p600\nf3\nn*:8080\nf4\nn10.0.0.5:8080\nf5\nn[fe80::1%lo0]:8080\n"
+)
+
+
+def test_lsof_text_is_parsed():
+    assert serve_run.parse_lsof(LSOF_TEXT) == ["127.0.0.1", "::1", "*", "10.0.0.5", "fe80::1"]
+    assert [serve_run.is_loopback(a) for a in serve_run.parse_lsof(LSOF_TEXT)] == [
+        True, True, False, False, False,
+    ]
+
+
+def test_empty_lsof_text_has_no_listeners():
+    assert serve_run.parse_lsof("") == []
+
+
+def test_lsof_sees_a_listener_of_this_process_group():
+    with listener(socket.AF_INET, "127.0.0.1") as sock:
+        port = sock.getsockname()[1]
+        assert serve_run.lsof_listeners(port, os.getpgrp()) == ["127.0.0.1"]
+        assert serve_run.lsof_listeners(port) == ["127.0.0.1"]
+        assert serve_run.lsof_listeners(free_port()) == []
 
 
 def test_held_lock(rig):
@@ -143,33 +214,6 @@ def test_missing_config_flag_is_64():
     with pytest.raises(SystemExit) as exc:
         bench.main(["serve-run", "--", "true"])
     assert exc.value.code == 64
-
-
-def test_proc_net_listeners():
-    text = (
-        "  sl  local_address rem_address   st\n"
-        "   0: 0100007F:1F90 00000000:0000 0A\n"
-        "   1: 00000000:1F91 00000000:0000 0A\n"
-        "   2: 0100007F:1F92 0100007F:0016 01\n"
-    )
-    assert serve_run.parse_proc_net(text) == [("127.0.0.1", 8080), ("0.0.0.0", 8081)]
-    v6 = "header\n 0: 00000000000000000000000001000000:1F90 0:0 0A\n"
-    assert serve_run.parse_proc_net(v6) == [("::1", 8080)]
-
-
-def test_netstat_listeners():
-    text = (
-        "Active Internet connections (including servers)\n"
-        "Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)\n"
-        "tcp4       0      0  127.0.0.1.8080         *.*                    LISTEN\n"
-        "tcp4       0      0  *.8081                 *.*                    LISTEN\n"
-        "tcp6       0      0  *.8082                 *.*                    LISTEN\n"
-        "tcp6       0      0  fe80::1%lo0.8083       *.*                    LISTEN\n"
-        "tcp4       0      0  127.0.0.1.8084         127.0.0.1.50000        ESTABLISHED\n"
-    )
-    assert serve_run.parse_netstat(text) == [
-        ("127.0.0.1", 8080), ("0.0.0.0", 8081), ("::", 8082), ("fe80::1", 8083),
-    ]
 
 
 @pytest.mark.parametrize("address,local", [

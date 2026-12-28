@@ -87,6 +87,13 @@ def test_planted_name_fails_without_printing_it(tmp_path, kind, text):
     assert findings == [f"planted.txt:2: {kind}"]
 
 
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-16-le", "utf-16-be"])
+def test_utf16_text_is_scanned(tmp_path, encoding):
+    path = tmp_path / "planted.txt"
+    path.write_bytes(("ssh quux-box\n").encode(encoding))
+    assert pc.scan_files([path], tmp_path, NAMES) == ["planted.txt:1: hosts"]
+
+
 def test_account_name_is_matched_case_sensitively(tmp_path):
     assert pc.scan_files([plant(tmp_path, "Copyright Zed Example")], tmp_path, NAMES) == []
 

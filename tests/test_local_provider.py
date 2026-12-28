@@ -86,6 +86,18 @@ def test_local_as_judge_needs_the_variable(tmp_path, monkeypatch, capsys, judge)
     assert VAR in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("local_overrides", [{"models": ["m"]}, {}])
+def test_a_local_entry_for_another_host_is_ignored(tmp_path, monkeypatch, local_overrides):
+    monkeypatch.delenv(VAR, raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    config = write_config(tmp_path, [
+        {"name": "groq", "host": "primary", "models": ["m"]},
+        {"name": "local", "host": "another-machine", "overrides": local_overrides},
+    ])
+    assert bench.main(["run", "--config", config, "--results", str(tmp_path / "out")]) == 0
+    assert [row["provider"] for row in read_rows(tmp_path / "out")] == ["groq"]
+
+
 def test_hosted_config_with_an_empty_judge_key(tmp_path, monkeypatch):
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     config = tmp_path / "run.yaml"

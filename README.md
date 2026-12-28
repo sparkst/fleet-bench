@@ -126,6 +126,12 @@ each get their own process group and only those two groups are signalled, so a
 server that something else started is never stopped. A server that moves itself to
 a new session, or a `kill -9` of `serve-run`, leaves it running.
 
+`serve-run` needs `lsof`. A port counts as busy when `lsof` shows a listener on any
+address or when the port cannot be bound, which also catches another user's
+listener. On macOS a port whose server has just closed can take up to 35 s to
+clear. A hold lock that only another user's process has open reads as free, because
+`lsof` cannot see it without root.
+
 ### Rate limits, caps, and budgets
 
 Each provider runs one rate-limited worker; providers run concurrently, and up to
@@ -220,7 +226,8 @@ Everything pushed here is public for good, so there are two layers.
 2. Your machine: `python3 scripts/prepush_check.py --install` makes the script this
    clone's git pre-push hook. Every push is then scanned first, over each new
    commit's added lines, file names, message and author fields, and the ref names.
-   It is refused when something matches or when the check cannot run.
+   It is refused when something matches or when the check cannot run. It reads
+   text, including UTF-16; it does not unpack compressed or encoded content.
 
 The hook also needs a private name list, never committed, named by
 `FLEETBENCH_PRIVATE_NAMES_FILE`. It has four sections, none empty:

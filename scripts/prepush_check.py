@@ -115,7 +115,11 @@ def compile_rules(names: dict | None = None) -> list[tuple[str, re.Pattern]]:
 
 
 def kinds_in(line: str, rules: list) -> list[str]:
-    return list(dict.fromkeys(kind for kind, pattern in rules if pattern.search(line)))
+    # Dropping NULs as well catches UTF-16 text; keeping them catches binaries.
+    forms = (line, line.replace("\0", "")) if "\0" in line else (line,)
+    return list(
+        dict.fromkeys(kind for kind, pattern in rules if any(map(pattern.search, forms)))
+    )
 
 
 def scan_text(text: str, rules: list) -> list[tuple[int, str]]:
