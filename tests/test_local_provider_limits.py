@@ -35,7 +35,22 @@ def test_non_loopback_url_is_refused(tmp_path, monkeypatch, capsys, url):
 
 
 @pytest.mark.parametrize("url", [
+    # A zone id is free text, and the HTTP client percent-decodes the authority.
+    "http://[::1%2eexample.com]/v1",
+    "http://[::1%25lo0]:8080/v1",
+    "http://[::1]:%38080/v1",
+    "http://127.0.0.1:%38080/v1",
+    "http://local%68ost:8080/v1",  # a host name that is not an IPv6 address
+])
+def test_percent_in_the_authority_is_refused(monkeypatch, url):
+    monkeypatch.setenv(VAR, url)
+    with pytest.raises(ValueError, match="loopback host"):
+        build_provider("local", {"models": ["m"]})
+
+
+@pytest.mark.parametrize("url", [
     "http://127.0.0.1:8080/v1", "http://localhost:8080/v1", "http://[::1]:8080/v1",
+    "http://[::1]:8080/a%20path",  # only the authority part is restricted
 ])
 def test_loopback_url_is_accepted(monkeypatch, url):
     monkeypatch.setenv(VAR, url)

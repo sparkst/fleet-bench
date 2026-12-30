@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 import socket
 import sys
 
@@ -187,6 +188,55 @@ def test_server_that_listens_on_all_addresses_is_stopped(rig):
     assert "fake_command" not in spawned  # the wrapped command never ran
     rig.assert_gone(2)
     assert not port_open(rig.port)
+
+
+def test_second_listener_beyond_loopback_is_stopped(rig):
+    # The configured port is on loopback; another port is open on all addresses.
+    config = rig.config("--second-listener", "0.0.0.0")
+    rc, err, spawned = run_spied(rig, config, rig.command())
+    assert rc == 64, err
+    [message] = [line for line in err.splitlines() if line.startswith("serve-run: ")]
+    assert "the server listens beyond this machine" in message
+    assert str(rig.port) not in message  # the configured port is on loopback
+    assert "fake_command" not in spawned  # the wrapped command never ran
+    rig.assert_gone(2)
+    assert not port_open(rig.port)
+
+
+def test_second_listener_on_loopback_is_allowed(rig):
+    config = rig.config("--second-listener", "127.0.0.1")
+    rc, err, spawned = run_spied(rig, config, rig.command())
+    assert rc == 0, err
+    assert "fake_command" in spawned
+
+
+def test_all_port_listener_query_that_fails_is_refused(rig):
+    # An lsof that answers for one port and fails when asked for every port.
+    lsof = rig.tmp / "lsof"
+    lsof.write_text(
+        "#!/bin/sh\n"
+        'for arg in "$@"; do\n'
+        '  if [ "$arg" = "-iTCP" ]; then echo "lsof failed" >&2; exit 1; fi\n'
+        "done\n"
+        f'exec {shlex.quote(serve_run.LSOF)} "$@"\n'
+    )
+    lsof.chmod(0o755)
+    patch = patched(f"serve_run.LSOF = {str(lsof)!r}")
+    rc, err, spawned = run_spied(rig, rig.config(), rig.command(), patch)
+    assert rc == 70, err
+    assert "cannot read the server's listening address" in err
+    assert "fake_command" not in spawned
+    assert not port_open(rig.port)
+
+
+def test_configured_port_served_from_outside_the_server_group_is_refused(rig):
+    # The group's only listener is a loopback one on another port.
+    config = rig.config("--second-listener", "127.0.0.1", "--serve-outside-group")
+    rc, err, spawned = run_spied(rig, config, rig.command())
+    assert rc == 70, err
+    assert "hold no listener" in err
+    assert "fake_command" not in spawned
+    assert port_open(rig.port)  # still served, by a process serve-run does not own
 
 
 @pytest.mark.parametrize("change", [
